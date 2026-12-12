@@ -2,6 +2,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { theme } from './src/theme';
 import './src/notifications/reminders';
 import BagChangeScreen from './src/screens/BagChangeScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -59,7 +60,7 @@ export default function App() {
 
 const styles = StyleSheet.create({
   screen: {
-    backgroundColor: '#000000',
+    backgroundColor: theme.background,
     flex: 1,
   },
 });

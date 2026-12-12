@@ -35,6 +35,38 @@ export function orderedWeekdays(days: WeekdayId[]): WeekdayId[] {
   return WEEKDAYS.map((day) => day.id).filter((day) => selected.has(day));
 }
 
+function joinSpanish(parts: string[]): string {
+  if (parts.length <= 1) {
+    return parts[0] ?? '';
+  }
+  if (parts.length === 2) {
+    return `${parts[0]} y ${parts[1]}`;
+  }
+  return `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`;
+}
+
+export function formatScheduleSentence(medicine: {
+  everyDay: boolean;
+  weekdays: WeekdayId[];
+  times: string[];
+}): string {
+  const times = uniqueSortedTimes(medicine.times);
+  if (times.length === 0) {
+    return 'Sin horarios.';
+  }
+  const clocks = times.length === 1 ? `las ${times[0]}` : `las ${joinSpanish(times)}`;
+  if (medicine.everyDay) {
+    return `Todos los días a ${clocks}.`;
+  }
+  const days = WEEKDAYS.filter((day) => medicine.weekdays.includes(day.id)).map((day) =>
+    day.label.toLocaleLowerCase('es'),
+  );
+  if (days.length === 0) {
+    return `Sin días, a ${clocks}.`;
+  }
+  return `Los ${joinSpanish(days)} a ${clocks}.`;
+}
+
 export function formatDays(medicine: { everyDay: boolean; weekdays: WeekdayId[] }): string {
   if (medicine.everyDay) {
     return 'Todos los días';

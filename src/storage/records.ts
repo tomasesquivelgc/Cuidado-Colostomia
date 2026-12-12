@@ -1,7 +1,8 @@
-import { createId } from '../id';
+import { localDateKey, UNDO_WINDOW_MS } from '../care/doses';
 import { bagChangeStockError } from '../care/stock';
-import { orderedWeekdays, uniqueSortedTimes } from '../time/schedule';
-import type { InventoryItem, MealEntry, Medicine, StoreMeta, WeekdayId } from '../types';
+import { createId } from '../id';
+import { parseClock, orderedWeekdays, uniqueSortedTimes } from '../time/schedule';
+import type { DoseTaken, InventoryItem, MealEntry, Medicine, StoreMeta, WeekdayId } from '../types';
 import { readCollection, readJson, StorageError, writeCollection, writeJson } from './localStore';
 
 export const StorageKeys = {
@@ -151,6 +152,7 @@ export function normalizeMedicine(value: unknown): Medicine | null {
   const times = uniqueSortedTimes(Array.isArray(raw.times) ? raw.times.filter((time): time is string => typeof time === 'string') : []);
   const unit = typeof raw.unit === 'string' && raw.unit.trim() ? raw.unit.trim() : 'unidad';
   const everyDay = typeof raw.everyDay === 'boolean' ? raw.everyDay : weekdays.length === 0;
+  const dosesTaken = normalizeDosesTaken(raw.dosesTaken);
   return {
     id: raw.id,
     name: raw.name.trim(),
@@ -165,7 +167,35 @@ export function normalizeMedicine(value: unknown): Medicine | null {
     notificationIds: Array.isArray(raw.notificationIds)
       ? raw.notificationIds.filter((id): id is string => typeof id === 'string')
       : [],
+    ...(dosesTaken.length > 0 ? { dosesTaken } : {}),
   };
+}
+
+function normalizeDosesTaken(value: unknown): DoseTaken[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const today = localDateKey(new Date());
+  const doses: DoseTaken[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const raw = entry as Partial<DoseTaken>;
+    if (typeof raw.date !== 'string' || typeof raw.time !== 'string' || !parseClock(raw.time)) {
+      continue;
+    }
+    if (typeof raw.takenAt !== 'string' || Number.isNaN(new Date(raw.takenAt).getTime())) {
+      continue;
+    }
+    const takenAt = new Date(raw.takenAt).getTime();
+    const recent = Date.now() >= takenAt && Date.now() - takenAt <= UNDO_WINDOW_MS;
+    if (raw.date < today && !recent) {
+      continue;
+    }
+    doses.push({ date: raw.date, time: raw.time, takenAt: raw.takenAt });
+  }
+  return doses;
 }
 
 export async function readInventory(): Promise<InventoryItem[]> {
@@ -257,6 +287,8 @@ export async function saveInventoryItem(input: {
   name: string;
   unit: string;
   quantity: number;
+  minimumQuantity: number;
+  instructions: string;
 }): Promise<{ renamedMedicine: Medicine | null }> {
   const name = input.name.trim();
   const unit = input.unit.trim() || 'unidad';
@@ -266,6 +298,9 @@ export async function saveInventoryItem(input: {
   if (!Number.isInteger(input.quantity) || input.quantity < 0) {
     throw new StorageError('La cantidad tiene que ser un entero mayor o igual a 0.');
   }
+  if (!Number.isInteger(input.minimumQuantity) || input.minimumQuantity < 0) {
+    throw new StorageError('El mínimo tiene que ser un entero mayor o igual a 0.');
+  }
 
   const inventory = await readInventory();
   const existing = input.id ? inventory.find((item) => item.id === input.id) : undefined;
@@ -273,9 +308,9 @@ export async function saveInventoryItem(input: {
     id: existing?.id ?? createId(),
     name,
     quantity: input.quantity,
-    minimumQuantity: existing?.minimumQuantity ?? 0,
+    minimumQuantity: input.minimumQuantity,
     unit,
-    instructions: existing?.instructions ?? '',
+    instructions: input.instructions.trim(),
   };
   if (existing?.medicineId) {
     item.medicineId = existing.medicineId;
@@ -324,7 +359,11 @@ export async function deleteInventoryItem(id: string): Promise<void> {
   await persistInventory(inventory.filter((entry) => entry.id !== id));
 }
 
-export async function saveMedicineRecord(medicine: Medicine, stockQuantity: number): Promise<void> {
+export async function saveMedicineRecord(
+  medicine: Medicine,
+  stockQuantity: number,
+  minimumQuantity: number,
+): Promise<void> {
   const name = medicine.name.trim();
   const unit = medicine.unit.trim() || 'unidad';
   if (!name) {
@@ -335,6 +374,9 @@ export async function saveMedicineRecord(medicine: Medicine, stockQuantity: numb
   }
   if (!Number.isInteger(stockQuantity) || stockQuantity < 0) {
     throw new StorageError('La cantidad en el inventario tiene que ser un entero mayor o igual a 0.');
+  }
+  if (!Number.isInteger(minimumQuantity) || minimumQuantity < 0) {
+    throw new StorageError('El mínimo tiene que ser un entero mayor o igual a 0.');
   }
   const times = uniqueSortedTimes(medicine.times);
   if (times.length === 0) {
@@ -367,7 +409,7 @@ export async function saveMedicineRecord(medicine: Medicine, stockQuantity: numb
     id: base?.id ?? createId(),
     name,
     quantity: stockQuantity,
-    minimumQuantity: base?.minimumQuantity ?? 0,
+    minimumQuantity,
     unit,
     instructions: base?.instructions ?? '',
     medicineId: medicine.id,
@@ -384,6 +426,7 @@ export async function saveMedicineRecord(medicine: Medicine, stockQuantity: numb
     weekdays,
     inventoryItemId: item.id,
     notificationIds: medicine.notificationIds,
+    ...(medicine.dosesTaken && medicine.dosesTaken.length > 0 ? { dosesTaken: medicine.dosesTaken } : {}),
   };
   const nextInventory = base
     ? inventory.map((entry) => (entry.id === item.id ? item : entry))
@@ -451,9 +494,23 @@ export async function deleteMedicineWithStock(
   return medicine;
 }
 
+function medicineWithDoses(medicine: Medicine, dosesTaken: DoseTaken[]): Medicine {
+  const next: Medicine = { ...medicine };
+  if (dosesTaken.length > 0) {
+    next.dosesTaken = dosesTaken;
+  } else {
+    delete next.dosesTaken;
+  }
+  return next;
+}
+
 export async function takeMedicineDose(
   medicineId: string,
-): Promise<{ name: string; remaining: number; unit: string }> {
+  time: string,
+): Promise<{ name: string; remaining: number; unit: string; doseQuantity: number }> {
+  if (!parseClock(time)) {
+    throw new StorageError('El horario de la toma no es válido.');
+  }
   const medicines = await readMedicines();
   const medicine = medicines.find((entry) => entry.id === medicineId);
   if (!medicine) {
@@ -461,6 +518,10 @@ export async function takeMedicineDose(
   }
   if (!Number.isInteger(medicine.doseQuantity) || medicine.doseQuantity <= 0) {
     throw new StorageError('La cantidad por toma no es válida.');
+  }
+  const today = localDateKey(new Date());
+  if (medicine.dosesTaken?.some((dose) => dose.date === today && dose.time === time)) {
+    throw new StorageError('Esa toma ya está registrada.');
   }
   const inventory = await readInventory();
   const index = inventory.findIndex(
@@ -474,10 +535,67 @@ export async function takeMedicineDose(
     throw new StorageError(`Quedan ${item.quantity} ${item.unit}. No se descontó la toma.`);
   }
   const remaining = item.quantity - medicine.doseQuantity;
-  const next = inventory.map((entry, entryIndex) =>
+  const nextInventory = inventory.map((entry, entryIndex) =>
     entryIndex === index ? { ...entry, quantity: remaining } : entry,
   );
-  await persistInventory(next);
+  const takenAt = new Date().toISOString();
+  const dosesTaken = [...(medicine.dosesTaken ?? []), { date: today, time, takenAt }];
+  const rawMedicines = await listMedicines();
+  const nextMedicines = rawMedicines.map((entry) =>
+    entry.id === medicine.id ? medicineWithDoses(medicine, dosesTaken) : entry,
+  );
+  await persistInventory(nextInventory);
+  try {
+    await saveMedicines(nextMedicines);
+  } catch (error) {
+    await persistInventory(inventory);
+    throw error;
+  }
+  return { name: medicine.name, remaining, unit: item.unit, doseQuantity: medicine.doseQuantity };
+}
+
+export async function undoMedicineDose(
+  medicineId: string,
+  time: string,
+): Promise<{ name: string; remaining: number; unit: string }> {
+  const medicines = await readMedicines();
+  const medicine = medicines.find((entry) => entry.id === medicineId);
+  if (!medicine) {
+    throw new StorageError('No se encontró el medicamento.');
+  }
+  const today = localDateKey(new Date());
+  const taken = medicine.dosesTaken?.find((dose) => dose.date === today && dose.time === time);
+  if (!taken) {
+    throw new StorageError('No hay una toma para deshacer.');
+  }
+  const takenAt = new Date(taken.takenAt).getTime();
+  if (!Number.isFinite(takenAt) || Date.now() - takenAt > UNDO_WINDOW_MS) {
+    throw new StorageError('Ya pasó el tiempo para deshacer esta toma.');
+  }
+  const inventory = await readInventory();
+  const index = inventory.findIndex(
+    (item) => item.id === medicine.inventoryItemId || item.medicineId === medicineId,
+  );
+  if (index < 0) {
+    throw new StorageError('No hay stock de este medicamento en el inventario.');
+  }
+  const item = inventory[index];
+  const remaining = item.quantity + medicine.doseQuantity;
+  const nextInventory = inventory.map((entry, entryIndex) =>
+    entryIndex === index ? { ...entry, quantity: remaining } : entry,
+  );
+  const dosesTaken = (medicine.dosesTaken ?? []).filter((dose) => dose !== taken);
+  const rawMedicines = await listMedicines();
+  const nextMedicines = rawMedicines.map((entry) =>
+    entry.id === medicine.id ? medicineWithDoses(medicine, dosesTaken) : entry,
+  );
+  await persistInventory(nextInventory);
+  try {
+    await saveMedicines(nextMedicines);
+  } catch (error) {
+    await persistInventory(inventory);
+    throw error;
+  }
   return { name: medicine.name, remaining, unit: item.unit };
 }
 
@@ -496,7 +614,14 @@ export async function confirmBagChange(usedById: Record<string, number>): Promis
   const changed = nextInventory.some((item, index) => item.quantity !== inventory[index]?.quantity);
   const meta = await readStoredMeta();
   const stamp = new Date().toISOString();
-  const nextMeta: StoreMeta = { ...meta, lastBagChangeAt: stamp };
+  const lastBagUsage: Record<string, number> = {};
+  for (const item of inventory) {
+    const used = usedById[item.id] ?? 0;
+    if (Number.isInteger(used) && used >= 0) {
+      lastBagUsage[item.id] = used;
+    }
+  }
+  const nextMeta: StoreMeta = { ...meta, lastBagChangeAt: stamp, lastBagUsage };
 
   // El inventario se escribe primero. Si la hora no se puede guardar, se revierte
   // el descuento. Si esa reversa también falla, se reintenta la hora para no dejar

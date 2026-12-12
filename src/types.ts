@@ -19,6 +19,12 @@ export type MealEntry = {
   description: string;
 };
 
+export type DoseTaken = {
+  date: string;
+  time: string;
+  takenAt: string;
+};
+
 export type Medicine = {
   id: string;
   name: string;
@@ -31,6 +37,7 @@ export type Medicine = {
   weekdays: WeekdayId[];
   inventoryItemId: string;
   notificationIds: string[];
+  dosesTaken?: DoseTaken[];
 };
 
 export type StoreMeta = {
@@ -39,4 +46,5 @@ export type StoreMeta = {
   lastCheckedAt?: string;
   lastBagChangeAt?: string;
   inventorySeeded?: boolean;
+  lastBagUsage?: Record<string, number>;
 };

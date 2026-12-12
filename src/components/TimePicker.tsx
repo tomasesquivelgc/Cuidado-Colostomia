@@ -49,7 +49,9 @@ export function TimePicker({
                   onPress={() => onChangeHour(value)}
                   style={[styles.chip, value === hour && styles.chipSelected]}
                 >
-                  <Text style={styles.chipText}>{String(value).padStart(2, '0')}</Text>
+                  <Text style={[styles.chipText, value === hour && styles.chipTextSelected]}>
+                    {String(value).padStart(2, '0')}
+                  </Text>
                 </Pressable>
               ))}
             </View>
@@ -69,7 +71,9 @@ export function TimePicker({
                   onPress={() => onChangeMinute(value)}
                   style={[styles.minuteChip, value === minute && styles.chipSelected]}
                 >
-                  <Text style={styles.chipText}>{String(value).padStart(2, '0')}</Text>
+                  <Text style={[styles.chipText, value === minute && styles.chipTextSelected]}>
+                    {String(value).padStart(2, '0')}
+                  </Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -85,16 +89,14 @@ export function TimePicker({
 
 const styles = StyleSheet.create({
   backdrop: {
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    backgroundColor: 'rgba(28, 25, 23, 0.82)',
     flex: 1,
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: theme.background,
-    borderColor: theme.border,
+    backgroundColor: theme.card,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    borderWidth: 2,
     gap: 12,
     maxHeight: '90%',
     padding: 16,
@@ -117,7 +119,7 @@ const styles = StyleSheet.create({
   },
   section: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   wrap: {
@@ -126,12 +128,11 @@ const styles = StyleSheet.create({
   },
   chip: {
     alignItems: 'center',
-    borderColor: theme.border,
+    backgroundColor: theme.surface,
     borderRadius: 12,
-    borderWidth: 2,
     justifyContent: 'center',
     margin: 4,
-    minHeight: 44,
+    minHeight: 48,
     minWidth: 48,
   },
   minuteRow: {
@@ -140,24 +141,26 @@ const styles = StyleSheet.create({
   },
   minuteChip: {
     alignItems: 'center',
-    borderColor: theme.border,
+    backgroundColor: theme.surface,
     borderRadius: 12,
-    borderWidth: 2,
     justifyContent: 'center',
-    minHeight: 44,
+    minHeight: 48,
     minWidth: 48,
   },
   chipSelected: {
-    backgroundColor: theme.accent,
-    borderColor: theme.accent,
+    backgroundColor: theme.text,
   },
   chipText: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
+  chipTextSelected: {
+    color: theme.background,
+  },
   error: {
-    color: theme.warning,
-    fontSize: 16,
+    color: theme.danger,
+    fontSize: 17,
+    lineHeight: 24,
   },
 });

@@ -20,12 +20,17 @@ export async function ensureAndroidChannel(): Promise<void> {
   if (Platform.OS !== 'android') {
     return;
   }
-  await Notifications.setNotificationChannelAsync(MEDICINE_CHANNEL_ID, {
-    name: 'Medicamentos',
-    importance: Notifications.AndroidImportance.MAX,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: '#FF3D4ED8',
-  });
+  try {
+    await Notifications.setNotificationChannelAsync(MEDICINE_CHANNEL_ID, {
+      name: 'Medicamentos',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#FF3D4ED8',
+    });
+  } catch {
+    // Expo Go en Android rechaza esta llamada con un NullPointerException nativo.
+    // El recordatorio igual se programa: si el canal no existe, Android usa el de respaldo.
+  }
 }
 
 if (Platform.OS !== 'web') {
@@ -59,25 +64,29 @@ export async function askReminderPermission(openSettings = false): Promise<boole
   if (Platform.OS === 'web') {
     return false;
   }
-  await ensureAndroidChannel();
-  const current = await Notifications.getPermissionsAsync();
-  if (isGranted(current)) {
-    return true;
-  }
-  if (!current.canAskAgain) {
-    if (openSettings) {
-      await Linking.openSettings();
+  try {
+    await ensureAndroidChannel();
+    const current = await Notifications.getPermissionsAsync();
+    if (isGranted(current)) {
+      return true;
     }
+    if (!current.canAskAgain) {
+      if (openSettings) {
+        await Linking.openSettings();
+      }
+      return false;
+    }
+    const next = await Notifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: false,
+        allowSound: true,
+      },
+    });
+    return isGranted(next);
+  } catch {
     return false;
   }
-  const next = await Notifications.requestPermissionsAsync({
-    ios: {
-      allowAlert: true,
-      allowBadge: false,
-      allowSound: true,
-    },
-  });
-  return isGranted(next);
 }
 
 export async function cancelReminderIds(ids: string[]): Promise<void> {

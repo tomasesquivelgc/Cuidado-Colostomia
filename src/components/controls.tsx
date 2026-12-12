@@ -67,19 +67,29 @@ type FieldProps = {
   onChangeText: (value: string) => void;
   placeholder?: string;
   accessibilityLabel?: string;
+  multiline?: boolean;
 };
 
-export function TextField({ label, value, onChangeText, placeholder, accessibilityLabel }: FieldProps) {
+export function TextField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  accessibilityLabel,
+  multiline,
+}: FieldProps) {
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
         accessibilityLabel={accessibilityLabel ?? label}
         autoCapitalize="sentences"
+        multiline={multiline}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#8A8A8A"
-        style={styles.input}
+        placeholderTextColor="#B7AFA4"
+        style={[styles.input, multiline && styles.inputMultiline]}
+        textAlignVertical={multiline ? 'top' : 'center'}
         value={value}
       />
     </View>
@@ -104,7 +114,7 @@ export function QuantityControl({ value, onChange, minimum = 0, accessibilityLab
     <View style={styles.quantity}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Restar"
+        accessibilityLabel={`Restar ${accessibilityLabel}`}
         accessibilityState={{ disabled: numeric <= minimum }}
         disabled={numeric <= minimum}
         onPress={() => setNumeric(numeric - 1)}
@@ -125,7 +135,7 @@ export function QuantityControl({ value, onChange, minimum = 0, accessibilityLab
       />
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Sumar"
+        accessibilityLabel={`Sumar ${accessibilityLabel}`}
         onPress={() => setNumeric(numeric + 1)}
         style={({ pressed }) => [styles.step, pressed && styles.stepPressed]}
       >
@@ -159,7 +169,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.accent,
     borderRadius: 16,
     justifyContent: 'center',
-    minHeight: 56,
+    minHeight: 48,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
@@ -167,19 +177,17 @@ const styles = StyleSheet.create({
     backgroundColor: theme.accentPressed,
   },
   primaryText: {
-    color: theme.text,
-    fontSize: 18,
+    color: theme.onAccent,
+    fontSize: 17,
     fontWeight: '700',
     textAlign: 'center',
   },
   secondary: {
     alignItems: 'center',
-    backgroundColor: theme.background,
-    borderColor: theme.border,
+    backgroundColor: theme.surface,
     borderRadius: 16,
-    borderWidth: 2,
     justifyContent: 'center',
-    minHeight: 56,
+    minHeight: 48,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
@@ -188,17 +196,16 @@ const styles = StyleSheet.create({
   },
   secondaryText: {
     color: theme.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     textAlign: 'center',
   },
   danger: {
     alignItems: 'center',
-    borderColor: theme.danger,
+    backgroundColor: theme.surface,
     borderRadius: 16,
-    borderWidth: 2,
     justifyContent: 'center',
-    minHeight: 56,
+    minHeight: 48,
     paddingHorizontal: 16,
   },
   dangerPressed: {
@@ -206,7 +213,7 @@ const styles = StyleSheet.create({
   },
   dangerText: {
     color: theme.danger,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
   disabled: {
@@ -217,17 +224,20 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   input: {
-    borderColor: theme.border,
+    backgroundColor: theme.field,
     borderRadius: 14,
-    borderWidth: 2,
     color: theme.text,
-    fontSize: 18,
+    fontSize: 17,
     minHeight: 52,
     paddingHorizontal: 14,
+  },
+  inputMultiline: {
+    minHeight: 96,
+    paddingTop: 12,
   },
   quantity: {
     alignItems: 'center',
@@ -236,15 +246,14 @@ const styles = StyleSheet.create({
   },
   step: {
     alignItems: 'center',
-    borderColor: theme.border,
+    backgroundColor: theme.surface,
     borderRadius: 14,
-    borderWidth: 2,
     height: 48,
     justifyContent: 'center',
     width: 48,
   },
   stepPressed: {
-    backgroundColor: '#1A1A1A',
+    opacity: 0.7,
   },
   stepText: {
     color: theme.text,
@@ -252,9 +261,8 @@ const styles = StyleSheet.create({
     lineHeight: 32,
   },
   quantityInput: {
-    borderColor: theme.border,
+    backgroundColor: theme.field,
     borderRadius: 14,
-    borderWidth: 2,
     color: theme.text,
     flex: 1,
     fontSize: 22,
@@ -280,12 +288,12 @@ const styles = StyleSheet.create({
   },
   headerButtonText: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   headerTitle: {
     color: theme.text,
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
     paddingHorizontal: 104,
     textAlign: 'center',

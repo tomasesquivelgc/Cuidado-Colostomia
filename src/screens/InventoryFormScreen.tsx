@@ -22,6 +22,8 @@ export default function InventoryFormScreen({ itemId, onCancel, onSaved }: Inven
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('unidad');
   const [quantity, setQuantity] = useState('0');
+  const [minimum, setMinimum] = useState('0');
+  const [instructions, setInstructions] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -43,6 +45,8 @@ export default function InventoryFormScreen({ itemId, onCancel, onSaved }: Inven
           setName(found.name);
           setUnit(found.unit);
           setQuantity(String(found.quantity));
+          setMinimum(String(found.minimumQuantity));
+          setInstructions(found.instructions);
         } else {
           setError('No se encontró el elemento.');
         }
@@ -64,12 +68,17 @@ export default function InventoryFormScreen({ itemId, onCancel, onSaved }: Inven
 
   async function onSave() {
     const parsed = parseCount(quantity);
+    const parsedMinimum = parseCount(minimum);
     if (!name.trim()) {
       setError('Escribí un nombre.');
       return;
     }
     if (parsed == null) {
       setError('La cantidad tiene que ser un entero mayor o igual a 0.');
+      return;
+    }
+    if (parsedMinimum == null) {
+      setError('El mínimo tiene que ser un entero mayor o igual a 0.');
       return;
     }
     setSaving(true);
@@ -80,6 +89,8 @@ export default function InventoryFormScreen({ itemId, onCancel, onSaved }: Inven
         name,
         unit,
         quantity: parsed,
+        minimumQuantity: parsedMinimum,
+        instructions,
       });
       onSaved(notice);
     } catch (saveError) {
@@ -158,6 +169,22 @@ export default function InventoryFormScreen({ itemId, onCancel, onSaved }: Inven
               value={quantity}
             />
           </View>
+          <View style={styles.field}>
+            <Text style={styles.label}>Mínimo</Text>
+            <QuantityControl
+              accessibilityLabel="Cantidad mínima"
+              onChange={setMinimum}
+              value={minimum}
+            />
+          </View>
+          <TextField
+            accessibilityLabel="Nota de uso"
+            label="Nota de uso"
+            multiline
+            onChangeText={setInstructions}
+            placeholder="Por ejemplo, cómo medir el disco"
+            value={instructions}
+          />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <PrimaryButton
             disabled={saving || (Boolean(itemId) && !item)}
@@ -197,13 +224,13 @@ const styles = StyleSheet.create({
   },
   label: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   error: {
     color: theme.danger,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 17,
+    lineHeight: 24,
   },
   centered: {
     alignItems: 'center',

@@ -13,11 +13,11 @@ import {
 import { removeLinkedMedicine, submitMedicine } from '../care/actions';
 import { askConfirm, askLinkedDelete } from '../care/dialogs';
 import { parseCount } from '../care/stock';
-import { DangerButton, PrimaryButton, QuantityControl, ScreenHeader, TextField } from '../components/controls';
+import { DangerButton, PrimaryButton, QuantityControl, ScreenHeader, SecondaryButton, TextField } from '../components/controls';
 import { TimePicker } from '../components/TimePicker';
 import { useHardwareBack } from '../hooks/useHardwareBack';
 import { loadCareData } from '../storage/records';
-import { formatClock, uniqueSortedTimes, WEEKDAYS } from '../time/schedule';
+import { formatClock, formatScheduleSentence, uniqueSortedTimes, WEEKDAYS } from '../time/schedule';
 import { errorMessage } from '../text';
 import { theme } from '../theme';
 import type { Medicine, WeekdayId } from '../types';
@@ -36,6 +36,7 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
   const [dose, setDose] = useState('1');
   const [unit, setUnit] = useState('unidad');
   const [stock, setStock] = useState('0');
+  const [minimum, setMinimum] = useState('0');
   const [times, setTimes] = useState<string[]>([]);
   const [everyDay, setEveryDay] = useState(true);
   const [weekdays, setWeekdays] = useState<WeekdayId[]>([]);
@@ -72,6 +73,7 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
         setDose(String(found.doseQuantity));
         setUnit(found.unit);
         setStock(String(linked?.quantity ?? 0));
+        setMinimum(String(linked?.minimumQuantity ?? 0));
         setTimes(found.times);
         setEveryDay(found.everyDay);
         setWeekdays(found.weekdays);
@@ -118,6 +120,7 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
   async function onSave() {
     const doseQuantity = parseCount(dose);
     const stockQuantity = parseCount(stock);
+    const minimumQuantity = parseCount(minimum);
     if (!name.trim()) {
       setError('Escribí un nombre.');
       return;
@@ -128,6 +131,10 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
     }
     if (stockQuantity == null) {
       setError('La cantidad en el inventario tiene que ser un entero mayor o igual a 0.');
+      return;
+    }
+    if (minimumQuantity == null) {
+      setError('El mínimo tiene que ser un entero mayor o igual a 0.');
       return;
     }
     if (times.length === 0) {
@@ -150,6 +157,7 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
         everyDay,
         weekdays,
         stockQuantity,
+        minimumQuantity,
         notes: medicine?.notes,
       });
       onSaved(notice);
@@ -240,7 +248,10 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
                 </Pressable>
               </View>
             ))}
-            <PrimaryButton
+            <Text style={styles.help}>
+              {formatScheduleSentence({ everyDay, weekdays, times })}
+            </Text>
+            <SecondaryButton
               accessibilityLabel="Agregar horario"
               label="Agregar horario"
               onPress={() => {
@@ -253,9 +264,10 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
             <Text style={styles.label}>Todos los días</Text>
             <Switch
               accessibilityLabel="Se toma todos los días"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               onValueChange={toggleEveryDay}
-              thumbColor={theme.text}
-              trackColor={{ false: '#444444', true: theme.accent }}
+              thumbColor={theme.background}
+              trackColor={{ false: theme.surface, true: '#C4B8A8' }}
               value={everyDay}
             />
           </View>
@@ -274,7 +286,7 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
                       onPress={() => toggleDay(day.id)}
                       style={[styles.day, selected && styles.daySelected]}
                     >
-                      <Text style={styles.dayText}>{day.short}</Text>
+                      <Text style={styles.dayText}>{selected ? `✓ ${day.short}` : day.short}</Text>
                     </Pressable>
                   );
                 })}
@@ -289,6 +301,14 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
               accessibilityLabel="Cantidad en el inventario"
               onChange={setStock}
               value={stock}
+            />
+          </View>
+          <View style={styles.field}>
+            <Text style={styles.label}>Mínimo en el inventario</Text>
+            <QuantityControl
+              accessibilityLabel="Cantidad mínima en el inventario"
+              onChange={setMinimum}
+              value={minimum}
             />
             {medicine ? null : (
               <Text style={styles.help}>Si ya hay un elemento con el mismo nombre, se usa esa fila.</Text>
@@ -343,13 +363,13 @@ const styles = StyleSheet.create({
   },
   label: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   help: {
     color: theme.muted,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 17,
+    lineHeight: 24,
   },
   timeRow: {
     alignItems: 'center',
@@ -365,12 +385,12 @@ const styles = StyleSheet.create({
   removeTime: {
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 44,
+    minHeight: 48,
     minWidth: 72,
   },
   removeTimeText: {
     color: theme.danger,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   switchRow: {
@@ -386,27 +406,25 @@ const styles = StyleSheet.create({
   },
   day: {
     alignItems: 'center',
-    borderColor: theme.border,
+    backgroundColor: theme.field,
     borderRadius: 14,
-    borderWidth: 2,
     justifyContent: 'center',
     minHeight: 48,
     minWidth: 72,
     paddingHorizontal: 10,
   },
   daySelected: {
-    backgroundColor: theme.accent,
-    borderColor: theme.accent,
+    backgroundColor: theme.surface,
   },
   dayText: {
     color: theme.text,
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
   },
   error: {
     color: theme.danger,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 17,
+    lineHeight: 24,
   },
   centered: {
     alignItems: 'center',

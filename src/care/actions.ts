@@ -15,6 +15,7 @@ import {
   saveInventoryItem,
   saveMedicineRecord,
   takeMedicineDose,
+  undoMedicineDose,
   updateNotificationIds,
 } from '../storage/records';
 import { orderedWeekdays, uniqueSortedTimes } from '../time/schedule';
@@ -29,6 +30,7 @@ export type MedicineDraft = {
   everyDay: boolean;
   weekdays: WeekdayId[];
   stockQuantity: number;
+  minimumQuantity: number;
   notes?: string;
 };
 
@@ -49,6 +51,8 @@ export async function submitInventory(input: {
   name: string;
   unit: string;
   quantity: number;
+  minimumQuantity: number;
+  instructions: string;
 }): Promise<string | undefined> {
   return withReminderLock(async () => {
     const { renamedMedicine } = await saveInventoryItem(input);
@@ -104,6 +108,9 @@ export async function submitMedicine(draft: MedicineDraft): Promise<string> {
     if (!Number.isInteger(draft.stockQuantity) || draft.stockQuantity < 0) {
       throw new Error('La cantidad en el inventario tiene que ser un entero mayor o igual a 0.');
     }
+    if (!Number.isInteger(draft.minimumQuantity) || draft.minimumQuantity < 0) {
+      throw new Error('El mínimo tiene que ser un entero mayor o igual a 0.');
+    }
     if (times.length === 0) {
       throw new Error('Agregá al menos un horario.');
     }
@@ -132,6 +139,7 @@ export async function submitMedicine(draft: MedicineDraft): Promise<string> {
       weekdays,
       inventoryItemId: previous?.inventoryItemId ?? '',
       notificationIds: [],
+      ...(previous?.dosesTaken && previous.dosesTaken.length > 0 ? { dosesTaken: previous.dosesTaken } : {}),
     };
 
     let notificationIds: string[] = [];
@@ -146,7 +154,7 @@ export async function submitMedicine(draft: MedicineDraft): Promise<string> {
     }
 
     try {
-      await saveMedicineRecord({ ...medicine, notificationIds }, draft.stockQuantity);
+      await saveMedicineRecord({ ...medicine, notificationIds }, draft.stockQuantity, draft.minimumQuantity);
     } catch (error) {
       await cancelReminderIds(notificationIds);
       throw error;
@@ -169,8 +177,12 @@ export async function submitMedicine(draft: MedicineDraft): Promise<string> {
   });
 }
 
-export async function markMedicineTaken(medicineId: string) {
-  return takeMedicineDose(medicineId);
+export async function markMedicineTaken(medicineId: string, time: string) {
+  return takeMedicineDose(medicineId, time);
+}
+
+export async function undoTakenDose(medicineId: string, time: string) {
+  return undoMedicineDose(medicineId, time);
 }
 
 export async function finishBagChange(usedById: Record<string, number>): Promise<void> {

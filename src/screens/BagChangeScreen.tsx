@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { finishBagChange } from '../care/actions';
-import { bagChangeStockError, parseCount } from '../care/stock';
+import { bagChangeMinimumNote, bagChangeStockError, parseCount, suggestedBagUse } from '../care/stock';
 import { PrimaryButton, QuantityControl, ScreenHeader, SecondaryButton } from '../components/controls';
 import { useHardwareBack } from '../hooks/useHardwareBack';
 import { loadCareData } from '../storage/records';
@@ -18,6 +18,30 @@ const PREPARE_ITEMS = [
   'Polvo de colostomía',
   'Disco, si usás uno (opcional)',
   'Pasta para relleno (opcional)',
+];
+
+const NAME_MATCHERS: ((name: string) => boolean)[] = [
+  (name) => name.includes('bolsa'),
+  (name) => name.includes('guante'),
+  (name) => name.includes('gasa'),
+  (name) => name.includes('estopa'),
+  (name) => name.includes('jabón') || name.includes('jabon'),
+  (name) => name.includes('polvo'),
+  (name) => name.includes('disco'),
+  (name) => name.includes('pasta'),
+];
+
+const PREPARE_NOTE_INDEXES = [1, 2, 3];
+
+const STEP_NOTE_INDEXES: number[][] = [
+  [],
+  [4],
+  [],
+  [5],
+  [0, 6],
+  [6],
+  [7],
+  [0],
 ];
 
 const STEPS: { text: string; optional: boolean }[] = [
@@ -38,6 +62,37 @@ type BagChangeScreenProps = {
   onDone: (notice: string) => void;
 };
 
+function folded(name: string): string {
+  return name.toLocaleLowerCase('es');
+}
+
+function itemInStock(items: InventoryItem[], matcherIndex: number): boolean {
+  const match = NAME_MATCHERS[matcherIndex];
+  if (!match) {
+    return false;
+  }
+  return items.some((item) => item.quantity > 0 && match(folded(item.name)));
+}
+
+function instructionLines(items: InventoryItem[], matcherIndexes: number[]): string[] {
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const text = item.instructions.trim();
+    if (!text || seen.has(item.id)) {
+      continue;
+    }
+    const name = folded(item.name);
+    const matches = matcherIndexes.some((index) => NAME_MATCHERS[index]?.(name));
+    if (!matches) {
+      continue;
+    }
+    seen.add(item.id);
+    lines.push(`${item.name}: ${text}`);
+  }
+  return lines;
+}
+
 export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenProps) {
   const [phase, setPhase] = useState<Phase>({ name: 'prepare' });
   const [checked, setChecked] = useState<boolean[]>(() => PREPARE_ITEMS.map(() => false));
@@ -46,6 +101,8 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const checksTouched = useRef(false);
+  const countsTouched = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -55,7 +112,19 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
           return;
         }
         setInventory(data.inventory);
-        setCounts(Object.fromEntries(data.inventory.map((item) => [item.id, '0'])));
+        if (!checksTouched.current) {
+          setChecked(PREPARE_ITEMS.map((_, index) => itemInStock(data.inventory, index)));
+        }
+        if (!countsTouched.current) {
+          setCounts(
+            Object.fromEntries(
+              data.inventory.map((item) => [
+                item.id,
+                String(suggestedBagUse(item, data.meta.lastBagUsage?.[item.id])),
+              ]),
+            ),
+          );
+        }
       })
       .catch((reason: unknown) => {
         if (active) {
@@ -98,35 +167,49 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
     setPhase({ name: 'usage' });
   }
 
+  const usedById = useMemo(() => {
+    const used: Record<string, number> = {};
+    if (!inventory) {
+      return used;
+    }
+    for (const item of inventory) {
+      const parsed = parseCount(counts[item.id] ?? '0');
+      if (parsed != null) {
+        used[item.id] = parsed;
+      }
+    }
+    return used;
+  }, [counts, inventory]);
+
   const liveError = useMemo(() => {
     if (!inventory || phase.name !== 'usage') {
       return null;
     }
-    const usedById: Record<string, number> = {};
     for (const item of inventory) {
-      const parsed = parseCount(counts[item.id] ?? '0');
-      if (parsed == null) {
+      if (parseCount(counts[item.id] ?? '0') == null) {
         return `${item.name}: la cantidad tiene que ser un entero mayor o igual a 0.`;
       }
-      usedById[item.id] = parsed;
     }
     return bagChangeStockError(inventory, usedById);
-  }, [counts, inventory, phase.name]);
+  }, [counts, inventory, phase.name, usedById]);
+
+  const minimumNote =
+    inventory && phase.name === 'usage' && !liveError ? bagChangeMinimumNote(inventory, usedById) : null;
 
   async function onConfirm() {
     if (!inventory || saving) {
       return;
     }
-    const usedById: Record<string, number> = {};
+    const nextUsed: Record<string, number> = {};
     for (const item of inventory) {
       const parsed = parseCount(counts[item.id] ?? '0');
       if (parsed == null) {
         setError(`${item.name}: la cantidad tiene que ser un entero mayor o igual a 0.`);
         return;
       }
-      usedById[item.id] = parsed;
+      nextUsed[item.id] = parsed;
     }
-    const stockError = bagChangeStockError(inventory, usedById);
+    const stockError = bagChangeStockError(inventory, nextUsed);
     if (stockError) {
       setError(stockError);
       return;
@@ -134,7 +217,7 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
     setSaving(true);
     setError(null);
     try {
-      await finishBagChange(usedById);
+      await finishBagChange(nextUsed);
       onDone('El cambio quedó registrado y el inventario se actualizó.');
     } catch (confirmError) {
       setError(errorMessage(confirmError));
@@ -143,6 +226,13 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
   }
 
   const step = phase.name === 'steps' ? STEPS[phase.index] : null;
+  const missing =
+    inventory == null
+      ? []
+      : PREPARE_ITEMS.filter((_, index) => !itemInStock(inventory, index));
+  const prepareNotes = inventory ? instructionLines(inventory, PREPARE_NOTE_INDEXES) : [];
+  const stepNotes =
+    inventory && phase.name === 'steps' ? instructionLines(inventory, STEP_NOTE_INDEXES[phase.index] ?? []) : [];
 
   return (
     <View style={styles.screen}>
@@ -152,7 +242,10 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
           <Text accessibilityRole="header" style={styles.phaseTitle}>
             Tené a mano
           </Text>
-          <Text style={styles.help}>Podés avanzar aunque no marques todo.</Text>
+          <Text style={styles.help}>Lo que hay en stock ya está marcado. Podés avanzar aunque falte algo.</Text>
+          {missing.length > 0 ? (
+            <Text style={styles.note}>Falta en el inventario: {missing.join(', ')}.</Text>
+          ) : null}
           {PREPARE_ITEMS.map((label, index) => {
             const isChecked = checked[index] === true;
             return (
@@ -161,9 +254,10 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
                 accessibilityRole="checkbox"
                 accessibilityLabel={label}
                 accessibilityState={{ checked: isChecked }}
-                onPress={() =>
-                  setChecked((current) => current.map((value, itemIndex) => (itemIndex === index ? !value : value)))
-                }
+                onPress={() => {
+                  checksTouched.current = true;
+                  setChecked((current) => current.map((value, itemIndex) => (itemIndex === index ? !value : value)));
+                }}
                 style={styles.checkRow}
               >
                 <View style={[styles.box, isChecked && styles.boxChecked]}>
@@ -173,14 +267,26 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
               </Pressable>
             );
           })}
+          {prepareNotes.map((line) => (
+            <Text key={line} style={styles.help}>
+              {line}
+            </Text>
+          ))}
         </ScrollView>
       ) : null}
 
       {phase.name === 'steps' && step ? (
         <View style={styles.stepWrap}>
+          <Text accessibilityRole="header" style={styles.stepText}>
+            {step.text}
+          </Text>
           <Text style={styles.stepCount}>Paso {phase.index + 1} de 8</Text>
-          {step.optional ? <Text style={styles.optional}>Opcional</Text> : null}
-          <Text style={styles.stepText}>{step.text}</Text>
+          {step.optional ? <Text style={styles.help}>Opcional. Podés omitirlo.</Text> : null}
+          {stepNotes.map((line) => (
+            <Text key={line} style={styles.help}>
+              {line}
+            </Text>
+          ))}
         </View>
       ) : null}
 
@@ -189,7 +295,7 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
           <Text accessibilityRole="header" style={styles.phaseTitle}>
             ¿Cuántos usaste?
           </Text>
-          <Text style={styles.help}>Si no usaste nada, igual podés guardar el cambio.</Text>
+          <Text style={styles.help}>Si no usaste nada, dejá todo en cero y guardá igual.</Text>
           {loadError ? <Text style={styles.error}>{loadError}</Text> : null}
           {inventory == null && !loadError ? (
             <ActivityIndicator color={theme.text} size="large" />
@@ -198,15 +304,20 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
               {inventory?.map((item) => {
                 const used = parseCount(counts[item.id] ?? '0');
                 const over = used != null && used > item.quantity;
+                const stockText =
+                  item.quantity <= 0
+                    ? `Sin stock. Quedan 0 ${item.unit}.`
+                    : `Quedan ${item.quantity} ${item.unit}.`;
                 return (
-                  <View key={item.id} style={[styles.usageRow, over && styles.usageOver]}>
+                  <View key={item.id} style={styles.usageRow}>
                     <Text style={styles.usageName}>{item.name}</Text>
-                    <Text style={[styles.stock, item.quantity === 0 && styles.warning]}>
-                      Quedan {item.quantity} {item.unit}
-                    </Text>
+                    <Text style={[styles.stock, item.quantity <= 0 || over ? styles.error : null]}>{stockText}</Text>
                     <QuantityControl
                       accessibilityLabel={`Cantidad usada de ${item.name}`}
-                      onChange={(value) => setCounts((current) => ({ ...current, [item.id]: value }))}
+                      onChange={(value) => {
+                        countsTouched.current = true;
+                        setCounts((current) => ({ ...current, [item.id]: value }));
+                      }}
                       value={counts[item.id] ?? '0'}
                     />
                   </View>
@@ -219,11 +330,14 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
 
       <View style={styles.actions}>
         {error || (phase.name === 'usage' && liveError) ? (
-          <Text style={styles.error}>{error ?? liveError}</Text>
+          <Text accessibilityLiveRegion="assertive" style={styles.error}>
+            {error ?? liveError}
+          </Text>
         ) : null}
+        {minimumNote ? <Text style={styles.note}>{minimumNote}</Text> : null}
         {phase.name === 'usage' ? (
           <>
-            <SecondaryButton accessibilityLabel="Anterior" disabled={saving} label="Anterior" onPress={goBack} />
+            <SecondaryButton accessibilityLabel="Atrás" disabled={saving} label="Atrás" onPress={goBack} />
             <PrimaryButton
               accessibilityLabel="Descontar y guardar"
               disabled={saving || inventory == null || Boolean(liveError)}
@@ -240,11 +354,13 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
             ) : null}
             <View style={styles.actionRow}>
               <View style={styles.actionSlot}>
-                <SecondaryButton accessibilityLabel="Anterior" label="Anterior" onPress={goBack} />
+                <SecondaryButton accessibilityLabel="Atrás" label="Atrás" onPress={goBack} />
               </View>
               <View style={styles.actionSlot}>
                 <PrimaryButton
-                  accessibilityLabel={step && phase.name === 'steps' && phase.index === STEPS.length - 1 ? 'Terminé' : 'Siguiente'}
+                  accessibilityLabel={
+                    step && phase.name === 'steps' && phase.index === STEPS.length - 1 ? 'Terminé' : 'Siguiente'
+                  }
                   label={
                     phase.name === 'steps' && phase.index === STEPS.length - 1
                       ? 'Terminé'
@@ -283,8 +399,13 @@ const styles = StyleSheet.create({
   },
   help: {
     color: theme.muted,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 17,
+    lineHeight: 24,
+  },
+  note: {
+    color: theme.warning,
+    fontSize: 17,
+    lineHeight: 24,
   },
   checkRow: {
     alignItems: 'center',
@@ -294,19 +415,17 @@ const styles = StyleSheet.create({
   },
   box: {
     alignItems: 'center',
-    borderColor: theme.border,
+    backgroundColor: theme.surface,
     borderRadius: 8,
-    borderWidth: 2,
     height: 32,
     justifyContent: 'center',
     width: 32,
   },
   boxChecked: {
-    backgroundColor: theme.accent,
-    borderColor: theme.accent,
+    backgroundColor: theme.ok,
   },
   checkMark: {
-    color: theme.text,
+    color: theme.background,
     fontSize: 18,
     fontWeight: '700',
   },
@@ -318,18 +437,13 @@ const styles = StyleSheet.create({
   },
   stepWrap: {
     flex: 1,
-    gap: 16,
+    gap: 12,
     justifyContent: 'center',
     padding: 20,
   },
   stepCount: {
     color: theme.muted,
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  optional: {
-    color: theme.warning,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
   stepText: {
@@ -349,26 +463,20 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   usageRow: {
-    borderColor: '#333333',
+    backgroundColor: theme.card,
     borderRadius: 16,
-    borderWidth: 2,
     gap: 8,
     padding: 12,
   },
-  usageOver: {
-    borderColor: theme.warning,
-  },
   usageName: {
     color: theme.text,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
   },
   stock: {
     color: theme.muted,
-    fontSize: 16,
-  },
-  warning: {
-    color: theme.warning,
+    fontSize: 17,
+    lineHeight: 24,
   },
   actions: {
     flexShrink: 0,
@@ -383,8 +491,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   error: {
-    color: theme.warning,
-    fontSize: 16,
-    lineHeight: 22,
+    color: theme.danger,
+    fontSize: 17,
+    lineHeight: 24,
   },
 });
