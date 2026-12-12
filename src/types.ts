@@ -1,3 +1,5 @@
+export type WeekdayId = 'lun' | 'mar' | 'mie' | 'jue' | 'vie' | 'sab' | 'dom';
+
 export type InventoryItem = {
   id: string;
   name: string;
@@ -5,6 +7,7 @@ export type InventoryItem = {
   minimumQuantity: number;
   unit: string;
   instructions: string;
+  medicineId?: string;
 };
 
 export type MealSlot = 'desayuno' | 'almuerzo' | 'merienda' | 'cena';
@@ -22,10 +25,18 @@ export type Medicine = {
   dose: string;
   times: string[];
   notes: string;
+  doseQuantity: number;
+  unit: string;
+  everyDay: boolean;
+  weekdays: WeekdayId[];
+  inventoryItemId: string;
+  notificationIds: string[];
 };
 
 export type StoreMeta = {
   version: 1;
   initializedAt: string;
   lastCheckedAt?: string;
+  lastBagChangeAt?: string;
+  inventorySeeded?: boolean;
 };
