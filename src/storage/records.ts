@@ -1,5 +1,5 @@
-import { localDateKey, UNDO_WINDOW_MS } from '../care/doses';
-import { bagChangeStockError } from '../care/stock';
+import { deductedQuantity, localDateKey, UNDO_WINDOW_MS } from '../care/doses';
+import { bagChangeStockError, bagSupplies } from '../care/stock';
 import { createId } from '../id';
 import { parseClock, orderedWeekdays, uniqueSortedTimes } from '../time/schedule';
 import type { DoseTaken, InventoryItem, MealEntry, Medicine, StoreMeta, WeekdayId } from '../types';
@@ -10,9 +10,11 @@ export const StorageKeys = {
   inventory: 'inventory',
   meals: 'meals',
   medicines: 'medicines',
+  watchedFoods: 'watchedFoods',
+  dietPlan: 'dietPlan',
 } as const;
 
-const collectionKeys = [StorageKeys.inventory, StorageKeys.meals, StorageKeys.medicines];
+const collectionKeys = [StorageKeys.inventory, StorageKeys.meals, StorageKeys.medicines, StorageKeys.watchedFoods];
 
 const PRESET_INVENTORY: { name: string; unit: string }[] = [
   { name: 'Bolsas de colostomía', unit: 'unidad' },
@@ -193,7 +195,11 @@ function normalizeDosesTaken(value: unknown): DoseTaken[] {
     if (raw.date < today && !recent) {
       continue;
     }
-    doses.push({ date: raw.date, time: raw.time, takenAt: raw.takenAt });
+    const dose: DoseTaken = { date: raw.date, time: raw.time, takenAt: raw.takenAt };
+    if (typeof raw.quantity === 'number' && Number.isInteger(raw.quantity) && raw.quantity > 0) {
+      dose.quantity = raw.quantity;
+    }
+    doses.push(dose);
   }
   return doses;
 }
@@ -397,12 +403,6 @@ export async function saveMedicineRecord(
       index = inventory.findIndex((item) => item.medicineId === medicine.id);
     }
   }
-  if (index < 0) {
-    const needle = name.toLocaleLowerCase('es');
-    index = inventory.findIndex(
-      (item) => !item.medicineId && item.name.trim().toLocaleLowerCase('es') === needle,
-    );
-  }
 
   const base = index >= 0 ? inventory[index] : undefined;
   const item: InventoryItem = {
@@ -539,7 +539,10 @@ export async function takeMedicineDose(
     entryIndex === index ? { ...entry, quantity: remaining } : entry,
   );
   const takenAt = new Date().toISOString();
-  const dosesTaken = [...(medicine.dosesTaken ?? []), { date: today, time, takenAt }];
+  const dosesTaken = [
+    ...(medicine.dosesTaken ?? []),
+    { date: today, time, takenAt, quantity: medicine.doseQuantity },
+  ];
   const rawMedicines = await listMedicines();
   const nextMedicines = rawMedicines.map((entry) =>
     entry.id === medicine.id ? medicineWithDoses(medicine, dosesTaken) : entry,
@@ -563,8 +566,7 @@ export async function undoMedicineDose(
   if (!medicine) {
     throw new StorageError('No se encontró el medicamento.');
   }
-  const today = localDateKey(new Date());
-  const taken = medicine.dosesTaken?.find((dose) => dose.date === today && dose.time === time);
+  const taken = findDoseToUndo(medicine, time);
   if (!taken) {
     throw new StorageError('No hay una toma para deshacer.');
   }
@@ -580,7 +582,7 @@ export async function undoMedicineDose(
     throw new StorageError('No hay stock de este medicamento en el inventario.');
   }
   const item = inventory[index];
-  const remaining = item.quantity + medicine.doseQuantity;
+  const remaining = item.quantity + deductedQuantity(taken, medicine.doseQuantity);
   const nextInventory = inventory.map((entry, entryIndex) =>
     entryIndex === index ? { ...entry, quantity: remaining } : entry,
   );
@@ -599,24 +601,43 @@ export async function undoMedicineDose(
   return { name: medicine.name, remaining, unit: item.unit };
 }
 
+function findDoseToUndo(medicine: Medicine, time: string): DoseTaken | undefined {
+  const today = localDateKey(new Date());
+  const matches = (medicine.dosesTaken ?? []).filter((dose) => dose.time === time);
+  const now = Date.now();
+  const recent = matches.find((dose) => {
+    const takenAt = new Date(dose.takenAt).getTime();
+    return Number.isFinite(takenAt) && now >= takenAt && now - takenAt <= UNDO_WINDOW_MS;
+  });
+  return recent ?? matches.find((dose) => dose.date === today);
+}
+
 export async function confirmBagChange(usedById: Record<string, number>): Promise<void> {
   await ensureAppData();
   const inventory = await readInventory();
-  const problem = bagChangeStockError(inventory, usedById);
+  const supplies = bagSupplies(inventory);
+  const supplyUsed: Record<string, number> = {};
+  for (const item of supplies) {
+    supplyUsed[item.id] = usedById[item.id] ?? 0;
+  }
+  const problem = bagChangeStockError(supplies, supplyUsed);
   if (problem) {
     throw new StorageError(problem);
   }
 
   const nextInventory = inventory.map((item) => {
-    const used = usedById[item.id] ?? 0;
+    if (item.medicineId) {
+      return item;
+    }
+    const used = supplyUsed[item.id] ?? 0;
     return used === 0 ? item : { ...item, quantity: item.quantity - used };
   });
   const changed = nextInventory.some((item, index) => item.quantity !== inventory[index]?.quantity);
   const meta = await readStoredMeta();
   const stamp = new Date().toISOString();
   const lastBagUsage: Record<string, number> = {};
-  for (const item of inventory) {
-    const used = usedById[item.id] ?? 0;
+  for (const item of supplies) {
+    const used = supplyUsed[item.id] ?? 0;
     if (Number.isInteger(used) && used >= 0) {
       lastBagUsage[item.id] = used;
     }

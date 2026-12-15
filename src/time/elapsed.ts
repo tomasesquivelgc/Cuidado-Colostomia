@@ -23,5 +23,7 @@ export function formatElapsed(iso: string | undefined, now: number): string {
     return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
   }
   const days = Math.floor(diff / DAY);
-  return days === 1 ? '1 día' : `${days} días`;
+  const hours = Math.floor((diff % DAY) / HOUR);
+  const dayLabel = days === 1 ? '1 día' : `${days} días`;
+  return hours === 0 ? dayLabel : `${dayLabel} y ${hours} h`;
 }

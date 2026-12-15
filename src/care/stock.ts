@@ -12,6 +12,23 @@ export function stockLevel(item: Pick<InventoryItem, 'quantity' | 'minimumQuanti
   return 'ok';
 }
 
+const STOCK_RANK: Record<StockLevel, number> = { out: 0, low: 1, ok: 2 };
+
+export function compareForRestock(left: InventoryItem, right: InventoryItem): number {
+  const byLevel = STOCK_RANK[stockLevel(left)] - STOCK_RANK[stockLevel(right)];
+  if (byLevel !== 0) {
+    return byLevel;
+  }
+  if (left.quantity !== right.quantity) {
+    return left.quantity - right.quantity;
+  }
+  return left.name.localeCompare(right.name, 'es');
+}
+
+export function bagSupplies(items: InventoryItem[]): InventoryItem[] {
+  return items.filter((item) => !item.medicineId);
+}
+
 export function stockLabel(item: Pick<InventoryItem, 'quantity' | 'minimumQuantity'>): string {
   const level = stockLevel(item);
   if (level === 'out') {

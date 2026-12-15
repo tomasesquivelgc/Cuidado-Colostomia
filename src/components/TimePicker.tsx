@@ -129,7 +129,9 @@ const styles = StyleSheet.create({
   chip: {
     alignItems: 'center',
     backgroundColor: theme.surface,
+    borderColor: theme.border,
     borderRadius: 12,
+    borderWidth: 1,
     justifyContent: 'center',
     margin: 4,
     minHeight: 48,
@@ -142,7 +144,9 @@ const styles = StyleSheet.create({
   minuteChip: {
     alignItems: 'center',
     backgroundColor: theme.surface,
+    borderColor: theme.border,
     borderRadius: 12,
+    borderWidth: 1,
     justifyContent: 'center',
     minHeight: 48,
     minWidth: 48,
@@ -156,7 +160,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   chipTextSelected: {
-    color: theme.background,
+    color: theme.onAccent,
   },
   error: {
     color: theme.danger,
