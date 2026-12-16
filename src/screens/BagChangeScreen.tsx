@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { finishBagChange } from '../care/actions';
-import { bagChangeMinimumNote, bagChangeStockError, parseCount, suggestedBagUse } from '../care/stock';
+import { bagChangeMinimumNote, bagChangeStockError, bagSupplies, parseCount, suggestedBagUse } from '../care/stock';
 import { PrimaryButton, QuantityControl, ScreenHeader, SecondaryButton } from '../components/controls';
 import { useHardwareBack } from '../hooks/useHardwareBack';
 import { loadCareData } from '../storage/records';
@@ -111,14 +111,15 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
         if (!active) {
           return;
         }
-        setInventory(data.inventory);
+        const supplies = bagSupplies(data.inventory);
+        setInventory(supplies);
         if (!checksTouched.current) {
-          setChecked(PREPARE_ITEMS.map((_, index) => itemInStock(data.inventory, index)));
+          setChecked(PREPARE_ITEMS.map((_, index) => itemInStock(supplies, index)));
         }
         if (!countsTouched.current) {
           setCounts(
             Object.fromEntries(
-              data.inventory.map((item) => [
+              supplies.map((item) => [
                 item.id,
                 String(suggestedBagUse(item, data.meta.lastBagUsage?.[item.id])),
               ]),
@@ -301,7 +302,12 @@ export default function BagChangeScreen({ onCancel, onDone }: BagChangeScreenPro
             <ActivityIndicator color={theme.text} size="large" />
           ) : (
             <ScrollView contentContainerStyle={styles.usageList} style={styles.flex}>
-              {inventory?.map((item) => {
+              {inventory?.length === 0 ? (
+            <Text style={styles.help}>
+              No hay insumos de cambio para descontar. Podés guardar igual para registrar la hora.
+            </Text>
+          ) : null}
+          {inventory?.map((item) => {
                 const used = parseCount(counts[item.id] ?? '0');
                 const over = used != null && used > item.quantity;
                 const stockText =
@@ -415,17 +421,20 @@ const styles = StyleSheet.create({
   },
   box: {
     alignItems: 'center',
-    backgroundColor: theme.surface,
+    backgroundColor: theme.card,
+    borderColor: theme.border,
     borderRadius: 8,
+    borderWidth: 1,
     height: 32,
     justifyContent: 'center',
     width: 32,
   },
   boxChecked: {
     backgroundColor: theme.ok,
+    borderColor: theme.ok,
   },
   checkMark: {
-    color: theme.background,
+    color: theme.onAccent,
     fontSize: 18,
     fontWeight: '700',
   },
@@ -464,7 +473,9 @@ const styles = StyleSheet.create({
   },
   usageRow: {
     backgroundColor: theme.card,
+    borderColor: theme.border,
     borderRadius: 16,
+    borderWidth: 1,
     gap: 8,
     padding: 12,
   },

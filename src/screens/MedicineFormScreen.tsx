@@ -266,8 +266,8 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
               accessibilityLabel="Se toma todos los días"
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               onValueChange={toggleEveryDay}
-              thumbColor={theme.background}
-              trackColor={{ false: theme.surface, true: '#C4B8A8' }}
+              thumbColor={theme.onAccent}
+              trackColor={{ false: '#C4B8A8', true: theme.ok }}
               value={everyDay}
             />
           </View>
@@ -286,7 +286,9 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
                       onPress={() => toggleDay(day.id)}
                       style={[styles.day, selected && styles.daySelected]}
                     >
-                      <Text style={styles.dayText}>{selected ? `✓ ${day.short}` : day.short}</Text>
+                      <Text style={[styles.dayText, selected && styles.dayTextSelected]}>
+                        {selected ? `✓ ${day.short}` : day.short}
+                      </Text>
                     </Pressable>
                   );
                 })}
@@ -310,9 +312,6 @@ export default function MedicineFormScreen({ medicineId, onCancel, onSaved }: Me
               onChange={setMinimum}
               value={minimum}
             />
-            {medicine ? null : (
-              <Text style={styles.help}>Si ya hay un elemento con el mismo nombre, se usa esa fila.</Text>
-            )}
           </View>
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <PrimaryButton
@@ -407,19 +406,25 @@ const styles = StyleSheet.create({
   day: {
     alignItems: 'center',
     backgroundColor: theme.field,
+    borderColor: theme.border,
     borderRadius: 14,
+    borderWidth: 1,
     justifyContent: 'center',
     minHeight: 48,
     minWidth: 72,
     paddingHorizontal: 10,
   },
   daySelected: {
-    backgroundColor: theme.surface,
+    backgroundColor: theme.accent,
+    borderColor: theme.accent,
   },
   dayText: {
     color: theme.text,
     fontSize: 17,
     fontWeight: '700',
+  },
+  dayTextSelected: {
+    color: theme.onAccent,
   },
   error: {
     color: theme.danger,

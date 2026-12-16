@@ -12,17 +12,51 @@ export type InventoryItem = {
 
 export type MealSlot = 'desayuno' | 'almuerzo' | 'merienda' | 'cena';
 
+export type StoolNote = 'mas-duras' | 'habituales' | 'mas-liquidas' | 'no-anoto';
+
+export type MealFeeling = {
+  stool?: StoolNote;
+  gas?: boolean;
+  odor?: boolean;
+  discomfort?: boolean;
+  note?: string;
+};
+
 export type MealEntry = {
   id: string;
   date: string;
   slot: MealSlot;
   description: string;
+  feeling?: MealFeeling;
+};
+
+export type DietPlanKind = 'balanceada' | 'baja-fibra' | 'personalizado';
+
+export type DietPlan = {
+  kind: DietPlanKind;
+  startedOn: string;
+  reviewOn?: string;
+  nutritionistNote: string;
+  suggestions: Record<MealSlot, string>;
+};
+
+export type WatchedFoodReason = 'gas' | 'olor' | 'heces-liquidas' | 'estrenimiento' | 'masticar' | 'otro';
+
+export type WatchedFoodStatus = 'en-prueba' | 'lo-tolera' | 'preferir-evitar';
+
+export type WatchedFood = {
+  id: string;
+  name: string;
+  reason: WatchedFoodReason;
+  status: WatchedFoodStatus;
+  note: string;
 };
 
 export type DoseTaken = {
   date: string;
   time: string;
   takenAt: string;
+  quantity?: number;
 };
 
 export type Medicine = {

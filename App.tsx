@@ -5,15 +5,21 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { theme } from './src/theme';
 import './src/notifications/reminders';
 import BagChangeScreen from './src/screens/BagChangeScreen';
+import DietPlanScreen from './src/screens/DietPlanScreen';
+import DietScreen from './src/screens/DietScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import InventoryFormScreen from './src/screens/InventoryFormScreen';
 import MedicineFormScreen from './src/screens/MedicineFormScreen';
+import WatchedFoodsScreen from './src/screens/WatchedFoodsScreen';
 
 type Route =
   | { name: 'home'; notice?: string }
   | { name: 'inventory-form'; itemId?: string }
   | { name: 'medicine-form'; medicineId?: string }
-  | { name: 'bag-change' };
+  | { name: 'bag-change' }
+  | { name: 'diet' }
+  | { name: 'diet-plan' }
+  | { name: 'watched-foods' };
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ name: 'home' });
@@ -21,7 +27,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.screen}>
-        <StatusBar style="light" />
+        <StatusBar style="dark" />
         {route.name === 'home' ? (
           <HomeScreen
             notice={route.notice}
@@ -30,6 +36,7 @@ export default function App() {
             onDismissNotice={() => setRoute({ name: 'home' })}
             onEditInventory={(itemId) => setRoute({ name: 'inventory-form', itemId })}
             onEditMedicine={(medicineId) => setRoute({ name: 'medicine-form', medicineId })}
+            onOpenDiet={() => setRoute({ name: 'diet' })}
             onStartChange={() => setRoute({ name: 'bag-change' })}
           />
         ) : null}
@@ -52,6 +59,19 @@ export default function App() {
             onCancel={() => setRoute({ name: 'home' })}
             onDone={(notice) => setRoute({ name: 'home', notice })}
           />
+        ) : null}
+        {route.name === 'diet' ? (
+          <DietScreen
+            onCancel={() => setRoute({ name: 'home' })}
+            onEditPlan={() => setRoute({ name: 'diet-plan' })}
+            onOpenFoods={() => setRoute({ name: 'watched-foods' })}
+          />
+        ) : null}
+        {route.name === 'diet-plan' ? (
+          <DietPlanScreen onCancel={() => setRoute({ name: 'diet' })} onSaved={() => setRoute({ name: 'diet' })} />
+        ) : null}
+        {route.name === 'watched-foods' ? (
+          <WatchedFoodsScreen onCancel={() => setRoute({ name: 'diet' })} />
         ) : null}
       </SafeAreaView>
     </SafeAreaProvider>

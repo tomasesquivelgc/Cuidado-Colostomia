@@ -45,6 +45,13 @@ export function canUndoDose(taken: DoseTaken, now: number): boolean {
   return Number.isFinite(takenAt) && now >= takenAt && now - takenAt <= UNDO_WINDOW_MS;
 }
 
+export function deductedQuantity(taken: DoseTaken, fallback: number): number {
+  if (typeof taken.quantity === 'number' && Number.isInteger(taken.quantity) && taken.quantity > 0) {
+    return taken.quantity;
+  }
+  return fallback;
+}
+
 export function formatClockLabel(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {

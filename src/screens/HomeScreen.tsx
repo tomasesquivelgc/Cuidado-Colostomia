@@ -6,15 +6,16 @@ import {
   requestRemindersAgain,
   undoTakenDose,
 } from '../care/actions';
-import { canUndoDose, doseStatusLabel, todaysDoses, urgentSlot, type TodayDose } from '../care/doses';
-import { stockLabel, stockLevel } from '../care/stock';
+import { canUndoDose, doseStatusLabel, isScheduledToday, todaysDoses, urgentSlot, type TodayDose } from '../care/doses';
+import { compareForRestock, stockLabel, stockLevel } from '../care/stock';
+import { PrimaryButton, SecondaryButton } from '../components/controls';
 import { reminderPermissionState } from '../notifications/reminders';
 import { loadCareData } from '../storage/records';
 import { formatElapsed } from '../time/elapsed';
+import { formatScheduleSentence } from '../time/schedule';
 import { errorMessage } from '../text';
 import { theme } from '../theme';
-import type { InventoryItem, Medicine, StoreMeta } from '../types';
-import { SecondaryButton } from '../components/controls';
+import type { DoseTaken, InventoryItem, Medicine, StoreMeta } from '../types';
 
 type HomeScreenProps = {
   notice?: string;
@@ -24,9 +25,12 @@ type HomeScreenProps = {
   onAddMedicine: () => void;
   onEditMedicine: (medicineId: string) => void;
   onStartChange: () => void;
+  onOpenDiet: () => void;
 };
 
 type Permission = 'unknown' | 'granted' | 'denied' | 'unsupported';
+
+type PillKind = 'ok' | 'low' | 'out' | 'pending' | 'now' | 'late' | 'taken' | 'muted';
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -64,20 +68,51 @@ function useNow(): number {
   return now;
 }
 
-function statusColor(kind: 'ok' | 'low' | 'out' | 'pending' | 'now' | 'late' | 'taken'): string {
+function formatDayTitle(date: Date): string {
+  const label = date.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'short' });
+  return label.charAt(0).toLocaleUpperCase('es') + label.slice(1);
+}
+
+function pillColors(kind: PillKind): { color: string; backgroundColor: string } {
   if (kind === 'ok' || kind === 'taken') {
-    return theme.ok;
+    return { color: theme.ok, backgroundColor: theme.okTint };
   }
   if (kind === 'low' || kind === 'late') {
-    return theme.warning;
+    return { color: theme.warning, backgroundColor: theme.warningTint };
   }
   if (kind === 'out') {
-    return theme.danger;
+    return { color: theme.danger, backgroundColor: theme.dangerTint };
   }
   if (kind === 'now') {
-    return theme.text;
+    return { color: theme.text, backgroundColor: theme.pendingTint };
   }
-  return theme.muted;
+  return { color: theme.muted, backgroundColor: theme.pendingTint };
+}
+
+function StatusPill({ kind, label }: { kind: PillKind; label: string }) {
+  const colors = pillColors(kind);
+  return (
+    <Text style={[styles.pill, colors]} accessibilityLabel={label}>
+      {label}
+    </Text>
+  );
+}
+
+function stockOf(medicine: Medicine, inventory: InventoryItem[]): InventoryItem | undefined {
+  return inventory.find((item) => item.id === medicine.inventoryItemId || item.medicineId === medicine.id);
+}
+
+function doseKind(dose: TodayDose): PillKind {
+  if (dose.state === 'tomada') {
+    return 'taken';
+  }
+  if (dose.state === 'atrasada') {
+    return 'late';
+  }
+  if (dose.state === 'ahora') {
+    return 'now';
+  }
+  return 'pending';
 }
 
 export default function HomeScreen({
@@ -88,6 +123,7 @@ export default function HomeScreen({
   onAddMedicine,
   onEditMedicine,
   onStartChange,
+  onOpenDiet,
 }: HomeScreenProps) {
   const nowMs = useNow();
   const now = useMemo(() => new Date(nowMs), [nowMs]);
@@ -200,7 +236,33 @@ export default function HomeScreen({
     }
     return [...byTime.entries()];
   }, [doses]);
-  const lowStock = inventory.filter((item) => stockLevel(item) !== 'ok');
+  const offToday = useMemo(
+    () =>
+      medicines
+        .filter((medicine) => medicine.times.length === 0 || !isScheduledToday(medicine, now))
+        .sort((left, right) => left.name.localeCompare(right.name, 'es')),
+    [medicines, now],
+  );
+  const extraUndos = useMemo(() => {
+    const rows: { medicine: Medicine; taken: DoseTaken }[] = [];
+    for (const medicine of medicines) {
+      for (const taken of medicine.dosesTaken ?? []) {
+        if (!canUndoDose(taken, nowMs)) {
+          continue;
+        }
+        const shown = doses.some(
+          (dose) => dose.medicine.id === medicine.id && dose.time === taken.time && dose.taken?.takenAt === taken.takenAt,
+        );
+        if (!shown) {
+          rows.push({ medicine, taken });
+        }
+      }
+    }
+    return rows;
+  }, [doses, medicines, nowMs]);
+  const orderedInventory = useMemo(() => [...inventory].sort(compareForRestock), [inventory]);
+  const restockCount = inventory.filter((item) => stockLevel(item) !== 'ok').length;
+  const allZero = inventory.length > 0 && inventory.every((item) => item.quantity <= 0);
 
   async function refresh() {
     const data = await loadCareData();
@@ -241,16 +303,16 @@ export default function HomeScreen({
     setBusy(false);
   }
 
-  async function undoDose(dose: TodayDose) {
+  async function undoDose(medicineId: string, time: string, name: string) {
     if (busy) {
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const result = await undoTakenDose(dose.medicine.id, dose.time);
+      const result = await undoTakenDose(medicineId, time);
       await refresh();
-      setToast(`Se deshizo la toma de ${result.name}. Quedan ${result.remaining} ${result.unit}.`);
+      setToast(`Se deshizo la toma de ${name}. Quedan ${result.remaining} ${result.unit}.`);
     } catch (undoError) {
       setError(errorMessage(undoError));
     } finally {
@@ -302,11 +364,17 @@ export default function HomeScreen({
   }
 
   const elapsed = formatElapsed(meta.lastBagChangeAt, nowMs);
-  const heroIsDose = urgent.length > 0;
-  const heroDose = urgent.length === 1 ? urgent[0] : undefined;
+  const hasUrgent = urgent.length > 0;
+  const urgentTime = urgent[0]?.time;
+  const restockLabel = restockCount === 1 ? '1 insumo para reponer' : `${restockCount} insumos para reponer`;
 
   return (
     <ScrollView contentContainerStyle={styles.content} style={styles.screen}>
+      <Text accessibilityRole="header" style={styles.screenTitle}>
+        Hoy
+      </Text>
+      <Text style={styles.dateLine}>{formatDayTitle(now)}</Text>
+
       {toast ? (
         <Text accessibilityLiveRegion="polite" style={styles.toast}>
           {toast}
@@ -327,68 +395,8 @@ export default function HomeScreen({
           </Pressable>
         </View>
       ) : null}
-
-      <View style={styles.card}>
-        {heroIsDose ? (
-          <>
-            <Text accessibilityRole="header" style={styles.cardTitle}>
-              {urgent[0]?.state === 'atrasada' ? 'Toma atrasada' : 'Toma de esta hora'}
-            </Text>
-            <Text style={styles.heroDetail}>
-              {urgent.length === 1
-                ? `${heroDose?.medicine.name}. ${heroDose?.medicine.doseQuantity} ${heroDose?.medicine.unit}.`
-                : urgent.map((dose) => `${dose.medicine.name}, ${dose.medicine.doseQuantity} ${dose.medicine.unit}`).join('\n')}
-            </Text>
-            <Text style={[styles.status, { color: urgent[0]?.state === 'atrasada' ? theme.warning : theme.text }]}>
-              {urgent[0]?.state === 'atrasada' ? '! Atrasada' : '● Ahora'} · {urgent[0]?.time}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                heroDose
-                  ? `Tomar ${heroDose.medicine.name}, ${heroDose.medicine.doseQuantity} ${heroDose.medicine.unit}`
-                  : `Tomar todas las dosis de las ${urgent[0]?.time}`
-              }
-              disabled={busy}
-              onPress={() => {
-                void takeDoses(urgent);
-              }}
-              style={({ pressed }) => [styles.primary, pressed && styles.primaryPressed, busy && styles.disabled]}
-            >
-              <Text style={styles.primaryText}>
-                {heroDose
-                  ? `Tomar ${heroDose.medicine.name}, ${heroDose.medicine.doseQuantity} ${heroDose.medicine.unit}`
-                  : 'Tomar todas'}
-              </Text>
-            </Pressable>
-          </>
-        ) : (
-          <>
-            <Text accessibilityRole="header" style={styles.cardTitle}>
-              Último cambio de bolsa
-            </Text>
-            <Text style={styles.heroDetail}>
-              {meta.lastBagChangeAt ? `Hace ${elapsed}` : 'Todavía no hay un cambio registrado.'}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Iniciar cambio de bolsa"
-              onPress={onStartChange}
-              style={({ pressed }) => [styles.primary, pressed && styles.primaryPressed]}
-            >
-              <Text style={styles.primaryText}>Iniciar cambio</Text>
-            </Pressable>
-          </>
-        )}
-      </View>
-
-      <View style={styles.sectionHeader}>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>
-          Medicamentos de hoy
-        </Text>
-      </View>
       {permission === 'denied' && medicines.length > 0 ? (
-        <View style={styles.card}>
+        <View style={styles.notice}>
           <Text style={styles.body}>El recordatorio no va a sonar hasta que lo permitas.</Text>
           <SecondaryButton
             accessibilityLabel="Pedir permiso de nuevo"
@@ -400,174 +408,241 @@ export default function HomeScreen({
           />
         </View>
       ) : null}
-      {medicines.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.body}>Todavía no cargaste ningún medicamento.</Text>
-          <SecondaryButton
-            accessibilityLabel="Agregar el primer medicamento"
-            label="Agregar el primer medicamento"
-            onPress={onAddMedicine}
-          />
-        </View>
-      ) : null}
-      {medicines.length > 0 && doses.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.body}>Hoy no hay tomas programadas.</Text>
-        </View>
-      ) : null}
-      {groups.map(([time, slot]) => {
-        const due = slot.filter((dose) => dose.state === 'ahora' || dose.state === 'atrasada');
-        return (
-          <View key={time} style={styles.card}>
-            <Text accessibilityRole="header" style={styles.groupTitle}>
-              A las {time}
-            </Text>
-            {due.length > 1 ? (
-              <SecondaryButton
-                accessibilityLabel={`Tomar todos los medicamentos de las ${time}`}
-                disabled={busy}
-                label="Tomar todas"
-                onPress={() => {
-                  void takeDoses(due);
-                }}
-              />
-            ) : null}
-            {slot.map((dose) => {
-              const stateKind =
-                dose.state === 'tomada'
-                  ? 'taken'
-                  : dose.state === 'atrasada'
-                    ? 'late'
-                    : dose.state === 'ahora'
-                      ? 'now'
-                      : 'pending';
-              const label = doseStatusLabel(dose.state, dose.taken);
-              const undo = dose.taken != null && canUndoDose(dose.taken, nowMs);
-              const canTake = dose.state === 'ahora' || dose.state === 'atrasada';
-              return (
-                <View key={`${dose.medicine.id}-${dose.time}`} style={styles.doseBlock}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${dose.medicine.name}, ${dose.medicine.doseQuantity} ${dose.medicine.unit}, ${label}`}
-                    accessibilityHint="Editar medicamento"
-                    onPress={() => onEditMedicine(dose.medicine.id)}
-                  >
-                    <Text style={styles.itemName}>{dose.medicine.name}</Text>
-                    <Text style={styles.body}>
-                      {dose.medicine.doseQuantity} {dose.medicine.unit}
-                    </Text>
-                    <Text style={[styles.status, { color: statusColor(stateKind) }]}>{label}</Text>
-                  </Pressable>
-                  {canTake ? (
-                    <SecondaryButton
-                      accessibilityLabel={`Tomar ${dose.medicine.name}, ${dose.medicine.doseQuantity} ${dose.medicine.unit}`}
-                      disabled={busy}
-                      label={`Tomar ${dose.medicine.name}`}
-                      onPress={() => {
-                        void takeDoses([dose]);
-                      }}
-                    />
-                  ) : null}
-                  {undo ? (
-                    <SecondaryButton
-                      accessibilityLabel={`Deshacer la toma de ${dose.medicine.name} de las ${dose.time}`}
-                      disabled={busy}
-                      label="Deshacer"
-                      onPress={() => {
-                        void undoDose(dose);
-                      }}
-                    />
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        );
-      })}
-
-      {lowStock.length > 0 ? (
-        <View style={styles.section}>
-          {lowStock.map((item) => {
-            const level = stockLevel(item);
-            const label = stockLabel(item);
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.name}, quedan ${item.quantity} ${item.unit}, ${label}. Editar`}
-                onPress={() => onEditInventory(item.id)}
-                style={styles.alertRow}
-              >
-                <Text style={[styles.body, { color: level === 'out' ? theme.danger : theme.warning }]}>
-                  {level === 'out' ? '×' : '!'} {item.name}: quedan {item.quantity} {item.unit}. {label}.
-                </Text>
-                <Text style={styles.link}>Editar</Text>
-              </Pressable>
-            );
-          })}
+      {!allZero && restockCount > 0 ? (
+        <View style={styles.restock}>
+          <Text style={styles.restockText}>{restockLabel}</Text>
         </View>
       ) : null}
 
-      <View style={styles.sectionHeader}>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>
-          Inventario
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.cardTitle}>
+          Cambio de bolsa
         </Text>
-        {inventory.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Agregar elemento al inventario"
-            onPress={onAddInventory}
-            style={styles.addButton}
-          >
-            <Text style={styles.addButtonText}>Agregar</Text>
-          </Pressable>
-        ) : null}
+        {meta.lastBagChangeAt ? (
+          <>
+            <Text style={styles.kicker}>Hace</Text>
+            <Text style={styles.elapsed}>{elapsed}</Text>
+          </>
+        ) : (
+          <Text style={styles.body}>Todavía no hay un cambio registrado.</Text>
+        )}
+        {hasUrgent ? (
+          <SecondaryButton accessibilityLabel="Iniciar cambio de bolsa" label="Iniciar cambio" onPress={onStartChange} />
+        ) : (
+          <PrimaryButton accessibilityLabel="Iniciar cambio de bolsa" label="Iniciar cambio" onPress={onStartChange} />
+        )}
       </View>
-      {inventory.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.body}>Todavía no hay bolsas ni insumos.</Text>
-          <SecondaryButton accessibilityLabel="Agregar bolsas" label="Agregar bolsas" onPress={onAddInventory} />
+
+      <View style={styles.card}>
+        <View style={styles.sectionHeader}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>
+            Medicamentos de hoy
+          </Text>
+          {medicines.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Agregar medicamento"
+              onPress={onAddMedicine}
+              style={styles.headerAction}
+            >
+              <Text style={styles.headerActionText}>Agregar</Text>
+            </Pressable>
+          ) : null}
         </View>
-      ) : (
-        inventory.map((item) => {
-          const level = stockLevel(item);
-          const label = stockLabel(item);
-          const kind = level === 'out' ? 'out' : level === 'low' ? 'low' : 'ok';
+        {medicines.length === 0 ? (
+          <>
+            <Text style={styles.body}>Todavía no cargaste ningún medicamento.</Text>
+            <SecondaryButton
+              accessibilityLabel="Agregar el primer medicamento"
+              label="Agregar el primer medicamento"
+              onPress={onAddMedicine}
+            />
+          </>
+        ) : null}
+        {medicines.length > 0 && doses.length === 0 ? (
+          <Text style={styles.body}>Hoy no hay tomas programadas.</Text>
+        ) : null}
+        {groups.map(([time, slot]) => {
+          const due = slot.filter((dose) => dose.state === 'ahora' || dose.state === 'atrasada');
+          const groupIsPrimary = hasUrgent && time === urgentTime && due.length > 1;
+          return (
+            <View key={time} style={styles.group}>
+              {slot.map((dose) => {
+                const label = doseStatusLabel(dose.state, dose.taken);
+                const undo = dose.taken != null && canUndoDose(dose.taken, nowMs);
+                const canTake = dose.state === 'ahora' || dose.state === 'atrasada';
+                const lonePrimary = hasUrgent && time === urgentTime && due.length === 1 && canTake;
+                const stock = stockOf(dose.medicine, inventory);
+                return (
+                  <View key={`${dose.medicine.id}-${dose.time}`} style={styles.doseBlock}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${dose.time}, ${dose.medicine.name}, ${dose.medicine.doseQuantity} ${dose.medicine.unit}, ${label}`}
+                      accessibilityHint="Editar medicamento"
+                      onPress={() => onEditMedicine(dose.medicine.id)}
+                      style={styles.doseRow}
+                    >
+                      <Text style={styles.doseTime}>{dose.time}</Text>
+                      <View style={styles.doseBody}>
+                        <Text style={styles.itemName}>{dose.medicine.name}</Text>
+                        <Text style={styles.muted}>
+                          {dose.medicine.doseQuantity} {dose.medicine.unit}
+                          {stock ? ` · quedan ${stock.quantity} ${stock.unit}` : ''}
+                        </Text>
+                        <StatusPill kind={doseKind(dose)} label={label} />
+                      </View>
+                    </Pressable>
+                    {canTake && due.length === 1 ? (
+                      lonePrimary ? (
+                        <PrimaryButton
+                          accessibilityLabel={`Tomar ${dose.medicine.name}, ${dose.medicine.doseQuantity} ${dose.medicine.unit}`}
+                          disabled={busy}
+                          label="Tomar"
+                          onPress={() => {
+                            void takeDoses([dose]);
+                          }}
+                        />
+                      ) : (
+                        <SecondaryButton
+                          accessibilityLabel={`Tomar ${dose.medicine.name}, ${dose.medicine.doseQuantity} ${dose.medicine.unit}`}
+                          disabled={busy}
+                          label="Tomar"
+                          onPress={() => {
+                            void takeDoses([dose]);
+                          }}
+                        />
+                      )
+                    ) : null}
+                    {undo ? (
+                      <SecondaryButton
+                        accessibilityLabel={`Deshacer la toma de ${dose.medicine.name} de las ${dose.time}`}
+                        disabled={busy}
+                        label="Deshacer"
+                        onPress={() => {
+                          void undoDose(dose.medicine.id, dose.time, dose.medicine.name);
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
+              {groupIsPrimary ? (
+                <PrimaryButton
+                  accessibilityLabel={`Tomar todos los medicamentos de las ${time}`}
+                  disabled={busy}
+                  label="Tomar todas"
+                  onPress={() => {
+                    void takeDoses(due);
+                  }}
+                />
+              ) : null}
+            </View>
+          );
+        })}
+        {offToday.map((medicine) => {
+          const stock = stockOf(medicine, inventory);
+          const offLabel = medicine.times.length === 0 ? 'Sin horarios' : 'Hoy no corresponde';
           return (
             <Pressable
-              key={item.id}
+              key={medicine.id}
               accessibilityRole="button"
-              accessibilityLabel={`${item.name}, ${item.quantity} ${item.unit}, ${label}`}
-              accessibilityHint="Editar elemento"
-              onPress={() => onEditInventory(item.id)}
-              style={styles.card}
+              accessibilityLabel={`${medicine.name}, ${formatScheduleSentence(medicine)}. ${offLabel}. Editar`}
+              onPress={() => onEditMedicine(medicine.id)}
+              style={styles.offRow}
             >
-              <Text style={styles.itemName}>{item.name}</Text>
-              <Text style={styles.body}>
-                {item.quantity} {item.unit}
-                {item.minimumQuantity > 0 ? ` · mínimo ${item.minimumQuantity}` : ''}
-              </Text>
-              <Text style={[styles.status, { color: statusColor(kind) }]}>
-                {level === 'ok' ? '✓' : level === 'low' ? '!' : '×'} {label}
-              </Text>
+              <Text style={styles.itemName}>{medicine.name}</Text>
+              <Text style={styles.muted}>{formatScheduleSentence(medicine)}</Text>
+              {stock ? (
+                <Text style={styles.muted}>
+                  Quedan {stock.quantity} {stock.unit}
+                </Text>
+              ) : null}
+              <StatusPill kind="muted" label={offLabel} />
             </Pressable>
           );
-        })
-      )}
-      {heroIsDose ? (
-        <SecondaryButton
-          accessibilityLabel="Iniciar cambio de bolsa"
-          label="Iniciar cambio"
-          onPress={onStartChange}
-        />
-      ) : null}
-      {medicines.length > 0 ? (
-        <SecondaryButton
-          accessibilityLabel="Agregar medicamento"
-          label="Agregar medicamento"
-          onPress={onAddMedicine}
-        />
-      ) : null}
+        })}
+        {extraUndos.map(({ medicine, taken }) => (
+          <View key={`${medicine.id}-${taken.takenAt}`} style={styles.doseBlock}>
+            <Text style={styles.itemName}>{medicine.name}</Text>
+            <Text style={styles.muted}>
+              {taken.time} · {doseStatusLabel('tomada', taken)}
+            </Text>
+            <SecondaryButton
+              accessibilityLabel={`Deshacer la toma de ${medicine.name} de las ${taken.time}`}
+              disabled={busy}
+              label="Deshacer"
+              onPress={() => {
+                void undoDose(medicine.id, taken.time, medicine.name);
+              }}
+            />
+          </View>
+        ))}
+      </View>
+
+      <View style={styles.card}>
+        <View style={styles.sectionHeader}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>
+            Inventario
+          </Text>
+          {inventory.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Agregar elemento al inventario"
+              onPress={onAddInventory}
+              style={styles.headerAction}
+            >
+              <Text style={styles.headerActionText}>Agregar</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {inventory.length === 0 ? (
+          <>
+            <Text style={styles.body}>Todavía no hay bolsas ni insumos.</Text>
+            <SecondaryButton accessibilityLabel="Agregar bolsas" label="Agregar bolsas" onPress={onAddInventory} />
+          </>
+        ) : (
+          <>
+            {allZero ? (
+              <Text style={styles.body}>Estos insumos están en cero. Cargá cuántos tenés.</Text>
+            ) : null}
+            {orderedInventory.map((item, index) => {
+              const level = stockLevel(item);
+              const label = stockLabel(item);
+              const kind: PillKind = level === 'out' ? 'out' : level === 'low' ? 'low' : 'ok';
+              const mark = level === 'ok' ? '✓' : level === 'low' ? '!' : '×';
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.name}, ${item.quantity} ${item.unit}, ${label}`}
+                  accessibilityHint="Editar elemento"
+                  onPress={() => onEditInventory(item.id)}
+                  style={[styles.inventoryRow, index > 0 && styles.inventoryRowBorder]}
+                >
+                  <View style={styles.inventoryBody}>
+                    <Text style={styles.itemName}>{item.name}</Text>
+                    <Text style={styles.quantity}>
+                      {item.quantity} <Text style={styles.unit}>{item.unit}</Text>
+                    </Text>
+                    {item.minimumQuantity > 0 ? (
+                      <Text style={styles.muted}>Mínimo {item.minimumQuantity}</Text>
+                    ) : null}
+                  </View>
+                  <StatusPill kind={kind} label={`${mark} ${label}`} />
+                </Pressable>
+              );
+            })}
+          </>
+        )}
+      </View>
+
+      <View style={styles.card}>
+        <Text accessibilityRole="header" style={styles.cardTitle}>
+          Dieta
+        </Text>
+        <Text style={styles.body}>El plan lo indica tu nutricionista. Acá podés seguirlo y anotar comidas.</Text>
+        <SecondaryButton accessibilityLabel="Abrir la dieta" label="Ver dieta" onPress={onOpenDiet} />
+      </View>
     </ScrollView>
   );
 }
@@ -590,13 +665,26 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
+  screenTitle: {
+    color: theme.text,
+    fontSize: 34,
+    fontWeight: '700',
+  },
+  dateLine: {
+    color: theme.muted,
+    fontSize: 17,
+    marginTop: -8,
+  },
   toast: {
+    backgroundColor: theme.okTint,
+    borderRadius: 16,
     color: theme.ok,
     fontSize: 17,
     lineHeight: 24,
+    padding: 16,
   },
   errorBox: {
-    backgroundColor: theme.card,
+    backgroundColor: theme.dangerTint,
     borderRadius: 16,
     gap: 8,
     padding: 16,
@@ -617,56 +705,65 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
   },
-  section: {
-    gap: 8,
-  },
-  alertRow: {
+  notice: {
     backgroundColor: theme.card,
+    borderColor: theme.border,
     borderRadius: 16,
-    gap: 4,
-    minHeight: 48,
+    borderWidth: 1,
+    gap: 12,
     padding: 16,
   },
-  link: {
-    color: theme.text,
+  restock: {
+    backgroundColor: theme.warningTint,
+    borderRadius: 16,
+    padding: 16,
+  },
+  restockText: {
+    color: theme.warning,
     fontSize: 17,
     fontWeight: '700',
+    lineHeight: 24,
   },
   card: {
     backgroundColor: theme.card,
-    borderRadius: 20,
+    borderColor: theme.border,
+    borderRadius: 16,
+    borderWidth: 1,
     gap: 12,
     padding: 16,
   },
   cardTitle: {
     color: theme.text,
-    fontSize: 28,
+    flex: 1,
+    fontSize: 22,
     fontWeight: '700',
-    lineHeight: 34,
   },
-  heroDetail: {
-    color: theme.text,
+  kicker: {
+    color: theme.muted,
     fontSize: 17,
-    lineHeight: 24,
+  },
+  elapsed: {
+    color: theme.text,
+    fontSize: 40,
+    fontWeight: '700',
+    lineHeight: 46,
   },
   sectionHeader: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 12,
-    justifyContent: 'space-between',
   },
-  sectionTitle: {
-    color: theme.text,
-    flex: 1,
-    fontSize: 22,
-    fontWeight: '700',
+  headerAction: {
+    alignItems: 'center',
+    backgroundColor: theme.card,
+    borderColor: theme.border,
+    borderRadius: 14,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 16,
   },
-  groupTitle: {
-    color: theme.text,
-    fontSize: 22,
-    fontWeight: '700',
-  },
-  itemName: {
+  headerActionText: {
     color: theme.text,
     fontSize: 17,
     fontWeight: '700',
@@ -676,46 +773,76 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 24,
   },
-  status: {
+  muted: {
+    color: theme.muted,
     fontSize: 17,
-    fontWeight: '700',
     lineHeight: 24,
   },
-  doseBlock: {
-    gap: 8,
-  },
-  primary: {
-    alignItems: 'center',
-    backgroundColor: theme.accent,
-    borderRadius: 16,
-    justifyContent: 'center',
-    minHeight: 48,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  primaryPressed: {
-    backgroundColor: theme.accentPressed,
-  },
-  primaryText: {
-    color: theme.onAccent,
-    fontSize: 17,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  addButton: {
-    alignItems: 'center',
-    backgroundColor: theme.surface,
-    borderRadius: 14,
-    justifyContent: 'center',
-    minHeight: 48,
-    paddingHorizontal: 16,
-  },
-  addButtonText: {
+  itemName: {
     color: theme.text,
     fontSize: 17,
     fontWeight: '700',
   },
-  disabled: {
-    opacity: 0.45,
+  group: {
+    gap: 12,
+  },
+  doseBlock: {
+    gap: 8,
+  },
+  doseRow: {
+    flexDirection: 'row',
+    gap: 12,
+    minHeight: 48,
+  },
+  doseTime: {
+    color: theme.text,
+    fontSize: 20,
+    fontWeight: '700',
+    width: 64,
+  },
+  doseBody: {
+    flex: 1,
+    gap: 4,
+  },
+  offRow: {
+    borderColor: theme.border,
+    borderTopWidth: 1,
+    gap: 4,
+    minHeight: 48,
+    paddingTop: 12,
+  },
+  pill: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    fontSize: 15,
+    fontWeight: '700',
+    overflow: 'hidden',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  inventoryRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
+    minHeight: 72,
+    paddingVertical: 12,
+  },
+  inventoryRowBorder: {
+    borderColor: theme.border,
+    borderTopWidth: 1,
+  },
+  inventoryBody: {
+    flex: 1,
+    gap: 2,
+  },
+  quantity: {
+    color: theme.text,
+    fontSize: 28,
+    fontWeight: '700',
+  },
+  unit: {
+    color: theme.muted,
+    fontSize: 17,
+    fontWeight: '400',
   },
 });

@@ -87,7 +87,7 @@ export function TextField({
         multiline={multiline}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#B7AFA4"
+        placeholderTextColor="#7A736C"
         style={[styles.input, multiline && styles.inputMultiline]}
         textAlignVertical={multiline ? 'top' : 'center'}
         value={value}
@@ -184,8 +184,10 @@ const styles = StyleSheet.create({
   },
   secondary: {
     alignItems: 'center',
-    backgroundColor: theme.surface,
+    backgroundColor: theme.card,
+    borderColor: theme.border,
     borderRadius: 16,
+    borderWidth: 1,
     justifyContent: 'center',
     minHeight: 48,
     paddingHorizontal: 16,
@@ -202,8 +204,10 @@ const styles = StyleSheet.create({
   },
   danger: {
     alignItems: 'center',
-    backgroundColor: theme.surface,
+    backgroundColor: theme.card,
+    borderColor: theme.border,
     borderRadius: 16,
+    borderWidth: 1,
     justifyContent: 'center',
     minHeight: 48,
     paddingHorizontal: 16,
@@ -229,7 +233,9 @@ const styles = StyleSheet.create({
   },
   input: {
     backgroundColor: theme.field,
+    borderColor: theme.border,
     borderRadius: 14,
+    borderWidth: 1,
     color: theme.text,
     fontSize: 17,
     minHeight: 52,
@@ -246,8 +252,10 @@ const styles = StyleSheet.create({
   },
   step: {
     alignItems: 'center',
-    backgroundColor: theme.surface,
+    backgroundColor: theme.card,
+    borderColor: theme.border,
     borderRadius: 14,
+    borderWidth: 1,
     height: 48,
     justifyContent: 'center',
     width: 48,
@@ -262,7 +270,9 @@ const styles = StyleSheet.create({
   },
   quantityInput: {
     backgroundColor: theme.field,
+    borderColor: theme.border,
     borderRadius: 14,
+    borderWidth: 1,
     color: theme.text,
     flex: 1,
     fontSize: 22,
